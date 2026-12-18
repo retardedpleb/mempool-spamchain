@@ -31,6 +31,7 @@ module.exports = {
   getChainTxStats: 'getchaintxstats',
   getConnectionCount: 'getconnectioncount',
   getDifficulty: 'getdifficulty',
+  getDeploymentInfo: 'getdeploymentinfo',
   getGenerate: 'getgenerate',
   getInfo: 'getinfo',
   getMempoolAncestors: 'getmempoolancestors',

@@ -202,6 +202,52 @@ export function getVarIntLength(n: number): number {
   }
 }
 
+/** Reads the first printable tag after the coinbase height. */
+export function readCoinbaseTag(scriptsig: string, height: number): string | null {
+  const script = Buffer.from(scriptsig, 'hex');
+  const heightLength = script[0];
+  const hasHeight = heightLength > 0 && heightLength <= 5 && heightLength < script.length
+    && script.readUIntLE(1, heightLength) === height;
+  const start = hasHeight ? 1 + heightLength : 0;
+
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  let offset = start;
+  while (offset < script.length) {
+    let length = script[offset++];
+    if (length >= opcodes.OP_PUSHDATA1 && length <= opcodes.OP_PUSHDATA4) {
+      const lengthBytes = 1 << (length - opcodes.OP_PUSHDATA1);
+      if (offset + lengthBytes > script.length) {
+        break;
+      }
+      length = script.readUIntLE(offset, lengthBytes);
+      offset += lengthBytes;
+    } else if (length >= opcodes.OP_PUSHDATA1) {
+      break;
+    }
+
+    if (offset + length > script.length) {
+      break;
+    }
+    const data = script.subarray(offset, offset + length);
+    offset += length;
+
+    // Knots coinbases can separate the miner tag and worker name with 0x0f.
+    const end = data.findIndex(byte => byte === 0 || byte === 0x0f);
+    try {
+      const tag = decoder.decode(end < 0 ? data : data.subarray(0, end)).trim();
+      if (tag.length >= 2 && /[\p{L}\p{N}]/u.test(tag) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(tag)) {
+        return tag.match(/^\/(?:mined (?:on|by) )?([^/]+)\//i)?.[1] ?? tag;
+      }
+    } catch {
+      // The push can be an extranonce or other binary data.
+    }
+  }
+
+  // Some coinbases append a slash-delimited tag after raw extranonce or merged-mining data.
+  const raw = script.subarray(start).toString('latin1');
+  return raw.match(/(?:^|[^ -~])\/(?:mined (?:on|by) )?([ -\.0-~]{2,})\//i)?.[1] ?? null;
+}
+
 /** Extracts miner names from a DATUM coinbase transaction */
 export function parseDATUMTemplateCreator(coinbaseRaw: string): string[] | null {
   const bytes: number[] = [];

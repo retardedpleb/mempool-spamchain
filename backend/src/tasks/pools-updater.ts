@@ -36,6 +36,8 @@ class PoolsUpdater {
 
   /** @asyncSafe */
   public async updatePoolsJson(): Promise<void> {
+    // The upstream pool registry describes the SHA256d network.
+    if (config.MEMPOOL.BLAKE2B) { return; }
     if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) === false ||
       config.MEMPOOL.ENABLED === false
     ) {

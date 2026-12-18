@@ -1,3 +1,4 @@
+import { TransactionMedia } from './api/transaction-media/types';
 import { IEsploraApi } from './api/bitcoin/esplora-api.interface';
 import { OrphanedBlock } from './api/chain-tips';
 import { HeapNode } from './utils/pairing-heap';
@@ -73,6 +74,9 @@ export interface AuditScore {
 }
 
 export interface MempoolBlock {
+  spamCount?: number;
+  /** Serialized bytes of whole transactions classified as spam. */
+  spamSize?: number;
   blockSize: number;
   blockVSize: number;
   nTx: number;
@@ -239,6 +243,8 @@ export interface CpfpInfo {
 }
 
 export interface TransactionStripped {
+  size?: number; // Serialized bytes; absent in older cached summaries.
+  media?: TransactionMedia | null;
   txid: string;
   fee: number;
   vsize: number;
@@ -252,8 +258,8 @@ export interface TransactionClassified extends TransactionStripped {
   flags: number;
 }
 
-// [txid, fee, vsize, value, rate, flags, acceleration?]
-export type TransactionCompressed = [string, number, number, number, number, number, number, 1?];
+// [txid, fee, vsize, value, rate, flags, time, acceleration?, media?]
+export type TransactionCompressed = [string, number, number, number, number, number, number, (1 | 0)?, TransactionMedia?];
 // [txid, rate, flags, acceleration?]
 export type MempoolDeltaChange = [string, number, number, (1|0)];
 
@@ -298,6 +304,11 @@ export const TransactionFlags = {
 };
 
 export interface BlockExtension {
+  /** Sum of serialized transaction sizes, excluding block header/count bytes. */
+  totalTxSize?: number;
+  spamCount?: number;
+  /** Serialized bytes of whole transactions classified as spam. */
+  spamSize?: number;
   totalFees: number;
   medianFee: number; // median fee rate
   feeRange: number[]; // fee rate percentiles
@@ -311,6 +322,7 @@ export interface BlockExtension {
     name: string;
     slug: string;
     minerNames: string[] | null;
+    isCoinbaseTag?: boolean;
   };
   avgFee: number;
   avgFeeRate: number;

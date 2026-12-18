@@ -4,9 +4,11 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as WebSocket from 'ws';
 import bitcoinApi from './api/bitcoin/bitcoin-api-factory';
+import bitcoinClient from './api/bitcoin/bitcoin-client';
 import cluster from 'cluster';
 import DB from './database';
 import config from './config';
+import { validateKnotsChain, validateKnotsWeightLimit } from './api/knots';
 import blocks from './api/blocks';
 import memPool from './api/mempool';
 import diskCache from './api/disk-cache';
@@ -127,6 +129,11 @@ class Server {
       bitcoinApi.startHealthChecks();
     }
 
+    if (config.MEMPOOL.BLAKE2B) {
+      validateKnotsChain(await bitcoinClient.getBlockchainInfo());
+      validateKnotsWeightLimit(await bitcoinClient.getDeploymentInfo(), config.MEMPOOL.BLOCK_WEIGHT_UNITS);
+    }
+
     if (config.DATABASE.ENABLED) {
       DB.getPidLock();
 
@@ -169,7 +176,7 @@ class Server {
     this.setUpWebsocketHandling();
 
     await poolsUpdater.updatePoolsJson(); // Needs to be done before loading the disk cache because we sometimes wipe it
-    if (config.DATABASE.ENABLED === true && config.MEMPOOL.ENABLED && ['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) && !poolsUpdater.currentSha) {
+    if (!config.MEMPOOL.BLAKE2B && config.DATABASE.ENABLED === true && config.MEMPOOL.ENABLED && ['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) && !poolsUpdater.currentSha) {
       logger.err(`Failed to retrieve pools-v2.json sha, cannot run block indexing. Please make sure you've set valid urls in your mempool-config.json::MEMPOOL::POOLS_JSON_URL and mempool-config.json::MEMPOOL::POOLS_JSON_TREE_UR, aborting now`);
       return process.exit(1);
     }
@@ -271,6 +278,10 @@ class Server {
   async runMainUpdateLoop(): Promise<void> {
     const start = Date.now();
     try {
+      if (config.MEMPOOL.BLAKE2B) {
+        validateKnotsChain(await bitcoinClient.getBlockchainInfo());
+        validateKnotsWeightLimit(await bitcoinClient.getDeploymentInfo(), config.MEMPOOL.BLOCK_WEIGHT_UNITS);
+      }
       try {
         await memPool.$updateMemPoolInfo();
       } catch (e) {

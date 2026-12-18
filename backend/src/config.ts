@@ -7,6 +7,7 @@ interface IConfig {
     ENABLED: boolean;
     OFFICIAL: boolean;
     NETWORK: 'mainnet' | 'testnet' | 'testnet4' | 'signet' | 'liquid' | 'liquidtestnet' | 'regtest';
+    BLAKE2B: boolean;
     BACKEND: 'esplora' | 'electrum' | 'none';
     HTTP_PORT: number;
     UNIX_SOCKET_PATH: string;
@@ -180,6 +181,7 @@ const defaults: IConfig = {
     'ENABLED': true,
     'OFFICIAL': false,
     'NETWORK': 'mainnet',
+    'BLAKE2B': false,
     'BACKEND': 'none',
     'HTTP_PORT': 8999,
     'UNIX_SOCKET_PATH': '',
