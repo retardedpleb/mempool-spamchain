@@ -1,0 +1,18 @@
+[package]
+name = "spamchain-jxl-preview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+jxl-oxide = { version = "=0.12.6", default-features = false }
+image = { version = "=0.25.8", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+zune-jpegxl = { version = "=0.5.2", default-features = false, features = ["std"] }
+zune-core = "=0.5.3"
+
+[profile.release]
+strip = true
+
