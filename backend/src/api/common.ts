@@ -1,3 +1,4 @@
+import { getTransactionMedia } from './transaction-media';
 import * as bitcoinjs from 'bitcoinjs-lib';
 import { Request } from 'express';
 import { EffectiveFeeStats, MempoolBlockWithTransactions, TransactionExtended, MempoolTransactionExtended, TransactionStripped, WorkingEffectiveFeeStats, TransactionClassified, TransactionFlags } from '../mempool.interfaces';
@@ -796,6 +797,8 @@ export class Common {
 
   static stripTransaction(tx: TransactionExtended): TransactionStripped {
     return {
+      media: getTransactionMedia(tx) || null,
+      size: tx.size,
       txid: tx.txid,
       fee: tx.fee || 0,
       vsize: tx.weight / 4,

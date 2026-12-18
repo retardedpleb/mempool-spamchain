@@ -2,7 +2,7 @@ import DB from '../database';
 import logger from '../logger';
 import config from '../config';
 import PoolsRepository from '../repositories/PoolsRepository';
-import { PoolTag } from '../mempool.interfaces';
+import { BlockExtension, PoolTag } from '../mempool.interfaces';
 import diskCache from './disk-cache';
 import mining from './mining/mining';
 import transactionUtils from './transaction-utils';
@@ -10,17 +10,36 @@ import BlocksRepository from '../repositories/BlocksRepository';
 import redisCache from './redis-cache';
 import blocks from './blocks';
 import { PoolConnection } from 'mysql2/promise';
+import { parseDATUMTemplateCreator, parseDMNDTemplateCreator, readCoinbaseTag } from '../utils/bitcoin-script';
 
 class PoolsParser {
   miningPools: any[] = [];
-  unknownPool: any = {
+  unknownPool: PoolTag = {
     'id': 0,
+    'uniqueId': 0,
     'name': 'Unknown',
     'link': 'https://learnmeabitcoin.com/technical/coinbase-transaction',
     'regexes': '[]',
     'addresses': '[]',
     'slug': 'unknown'
   };
+
+  public getLocalBlockPool(height: number, scriptsig: string): BlockExtension['pool'] {
+    const tag = readCoinbaseTag(scriptsig, height);
+    const metadata = this.getPoolMetadata(this.unknownPool, scriptsig);
+    return tag ? { ...metadata, name: tag, isCoinbaseTag: true } : metadata;
+  }
+
+  public getPoolMetadata(pool: PoolTag, scriptsig: string): BlockExtension['pool'] {
+    let minerNames: string[] | null = null;
+    if (pool.name === 'OCEAN') {
+      minerNames = parseDATUMTemplateCreator(scriptsig);
+    } else if (pool.name === 'DMND') {
+      minerNames = parseDMNDTemplateCreator(scriptsig);
+    }
+
+    return { id: pool.uniqueId, name: pool.name, slug: pool.slug, minerNames };
+  }
 
   public setMiningPools(pools): void {
     for (const pool of pools) {

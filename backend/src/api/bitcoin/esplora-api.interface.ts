@@ -84,6 +84,8 @@ export namespace IEsploraApi {
     bits: number;
     nonce: number;
     difficulty: number;
+    difficulty_blake2b?: number;
+    header_version?: number;
     merkle_root: string;
     tx_count: number;
     size: number;

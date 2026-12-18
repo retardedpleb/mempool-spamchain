@@ -5,12 +5,14 @@ import memPool from './mempool';
 import blocks from './blocks';
 import logger from '../logger';
 import config from '../config';
-import { TransactionExtended } from '../mempool.interfaces';
+import { BlockExtended, TransactionExtended } from '../mempool.interfaces';
 import { Common } from './common';
 import rbfCache from './rbf-cache';
 
 class DiskCache {
   private cacheSchemaVersion = 3;
+  /** Bump when older derived block media needs to be recomputed. */
+  private mediaCacheVersion = 4;
   private rbfCacheSchemaVersion = 1;
 
   private static TMP_FILE_NAME = config.MEMPOOL.CACHE_DIR + '/tmp-cache.json';
@@ -66,7 +68,9 @@ class DiskCache {
       if (sync) {
         fs.writeFileSync(DiskCache.TMP_FILE_NAME, JSON.stringify({
           network: config.MEMPOOL.NETWORK,
+          blake2b: config.MEMPOOL.BLAKE2B,
           cacheSchemaVersion: this.cacheSchemaVersion,
+          mediaCacheVersion: this.mediaCacheVersion,
           blocks: blocks.getBlocks(),
           blockSummaries: blocks.getBlockSummaries(),
           mempool: {},
@@ -87,7 +91,9 @@ class DiskCache {
         await this.$yield();
         await fsPromises.writeFile(DiskCache.TMP_FILE_NAME, JSON.stringify({
           network: config.MEMPOOL.NETWORK,
+          blake2b: config.MEMPOOL.BLAKE2B,
           cacheSchemaVersion: this.cacheSchemaVersion,
+          mediaCacheVersion: this.mediaCacheVersion,
           blocks: blocks.getBlocks(),
           blockSummaries: blocks.getBlockSummaries(),
           mempool: {},
@@ -121,6 +127,7 @@ class DiskCache {
       if (sync) {
         fs.writeFileSync(DiskCache.TMP_RBF_FILE_NAME, JSON.stringify({
           network: config.MEMPOOL.NETWORK,
+          blake2b: config.MEMPOOL.BLAKE2B,
           rbfCacheSchemaVersion: this.rbfCacheSchemaVersion,
           rbf: rbfData,
         }), { flag: 'w' });
@@ -128,6 +135,7 @@ class DiskCache {
       } else {
         await fsPromises.writeFile(DiskCache.TMP_RBF_FILE_NAME, JSON.stringify({
           network: config.MEMPOOL.NETWORK,
+          blake2b: config.MEMPOOL.BLAKE2B,
           rbfCacheSchemaVersion: this.rbfCacheSchemaVersion,
           rbf: rbfData,
         }), { flag: 'w' });
@@ -191,8 +199,10 @@ class DiskCache {
           logger.notice('Disk cache contains an outdated schema version. Clearing it and skipping the cache loading.');
           return this.wipeCache();
         }
-        if (data.network && data.network !== config.MEMPOOL.NETWORK) {
+        if ((data.network && data.network !== config.MEMPOOL.NETWORK)
+          || !!data.blake2b !== config.MEMPOOL.BLAKE2B) {
           logger.notice('Disk cache contains data from a different network. Clearing it and skipping the cache loading.');
+          this.wipeRbfCache();
           return this.wipeCache();
         }
 
@@ -227,8 +237,18 @@ class DiskCache {
 
       await memPool.$setMempool(data.mempool);
       if (!this.ignoreBlocksCache) {
-        blocks.setBlocks(data.blocks);
-        blocks.setBlockSummaries(data.blockSummaries || []);
+        const staleMedia = data.mediaCacheVersion !== this.mediaCacheVersion;
+        const recentBlocks: BlockExtended[] = data.blocks || [];
+        if (staleMedia) {
+          for (const block of recentBlocks) {
+            if (!block.extras) { continue; }
+            delete block.extras.spamCount;
+            delete block.extras.spamSize;
+            delete block.extras.totalTxSize;
+          }
+        }
+        blocks.setBlocks(recentBlocks);
+        blocks.setBlockSummaries(staleMedia ? [] : data.blockSummaries || []);
       } else {
         logger.info('Re-saving cache with empty recent blocks data');
         await this.$saveCacheToDisk(true);
@@ -247,7 +267,8 @@ class DiskCache {
           logger.notice('Rbf disk cache contains an outdated schema version. Clearing it and skipping the cache loading.');
           return this.wipeRbfCache();
         }
-        if (rbfData.network && rbfData.network !== config.MEMPOOL.NETWORK) {
+        if ((rbfData.network && rbfData.network !== config.MEMPOOL.NETWORK)
+          || !!rbfData.blake2b !== config.MEMPOOL.BLAKE2B) {
           logger.notice('Rbf disk cache contains data from a different network. Clearing it and skipping the cache loading.');
           return this.wipeRbfCache();
         }

@@ -1,3 +1,4 @@
+import { getTransactionMedia } from '../transaction-media';
 import * as bitcoinjs from 'bitcoinjs-lib';
 import { AbstractBitcoinApi, HealthCheckHost } from './bitcoin-api-abstract-factory';
 import { IBitcoinApi, SubmitPackageResult, TestMempoolAcceptResult } from './bitcoin-api.interface';
@@ -25,7 +26,9 @@ class BitcoinApi implements AbstractBitcoinApi {
       timestamp: block.time,
       bits: parseInt(block.bits, 16),
       nonce: block.nonce,
-      difficulty: block.difficulty,
+      difficulty: block.difficulty_blake2b ?? block.difficulty!,
+      difficulty_blake2b: block.difficulty_blake2b,
+      header_version: block.header_version,
       merkle_root: block.merkleroot,
       tx_count: block.nTx,
       size: block.size,
@@ -126,6 +129,19 @@ class BitcoinApi implements AbstractBitcoinApi {
         block_time: verboseBlock.time,
       };
       transactions.push(converted);
+    }
+    return transactions;
+  }
+
+  // Media detection needs the transaction's scripts/witness and serialized size,
+  // not fees or previous outputs. Never fan this request out into per-input RPCs.
+  async $getBlockMediaTransactions(hash: string): Promise<IEsploraApi.Transaction[]> {
+    const block: IBitcoinApi.VerboseBlock = await this.bitcoindClient.getBlock(hash, 2);
+    const transactions: IEsploraApi.Transaction[] = [];
+    for (const tx of block.tx) {
+      const converted = await this.$convertTransaction(tx, false, false, false, false);
+      transactions.push(converted);
+      if (transactions.length % 32 === 0) { await new Promise<void>(resolve => setImmediate(resolve)); }
     }
     return transactions;
   }
@@ -319,7 +335,7 @@ class BitcoinApi implements AbstractBitcoinApi {
   }
 
   /** @asyncUnsafe */
-  protected async $convertTransaction(transaction: IBitcoinApi.Transaction, addPrevout: boolean, lazyPrevouts = false, allowMissingPrevouts = false): Promise<IEsploraApi.Transaction> {
+  protected async $convertTransaction(transaction: IBitcoinApi.Transaction, addPrevout: boolean, lazyPrevouts = false, allowMissingPrevouts = false, addMempoolFee = true): Promise<IEsploraApi.Transaction> {
     let esploraTransaction: IEsploraApi.Transaction = {
       txid: transaction.txid,
       version: transaction.version,
@@ -368,6 +384,7 @@ class BitcoinApi implements AbstractBitcoinApi {
     }
 
     if (esploraTransaction.vin[0].is_coinbase) {
+      getTransactionMedia(esploraTransaction, transaction.hex);
       return esploraTransaction;
     }
 
@@ -379,10 +396,12 @@ class BitcoinApi implements AbstractBitcoinApi {
           throw e;
         }
       }
-    } else if (!transaction.confirmations) {
+    } else if (addMempoolFee && !transaction.confirmations) {
       esploraTransaction = await this.$appendMempoolFeeData(esploraTransaction);
     }
 
+    // Classify while RPC hex is available; cache only small metadata, not bytes.
+    getTransactionMedia(esploraTransaction, transaction.hex);
     return esploraTransaction;
   }
 

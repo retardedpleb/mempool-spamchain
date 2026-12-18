@@ -1,3 +1,4 @@
+import { getTransactionMedia } from './transaction-media';
 import { GbtGenerator, GbtResult, ThreadTransaction as RustThreadTransaction, ThreadAcceleration as RustThreadAcceleration } from 'rust-gbt';
 import logger from '../logger';
 import { MempoolBlock, MempoolTransactionExtended, MempoolBlockWithTransactions, MempoolBlockDelta, Ancestor, CompactThreadTransaction, EffectiveFeeStats, TransactionClassified, TransactionCompressed, MempoolDeltaChange, GbtCandidates, PoolTag } from '../mempool.interfaces';
@@ -31,6 +32,8 @@ class MempoolBlocks {
         blockSize: block.blockSize,
         blockVSize: block.blockVSize,
         nTx: block.nTx,
+        spamCount: block.spamCount,
+        spamSize: block.spamSize,
         totalFees: block.totalFees,
         medianFee: block.medianFee,
         feeRange: block.feeRange,
@@ -457,6 +460,8 @@ class MempoolBlocks {
     for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
       const block = blocks[blockIndex];
       let totalSize = 0;
+      let spamSize = 0;
+      let spamCount = 0;
       let totalVsize = 0;
       let totalWeight = 0;
       let totalFees = 0;
@@ -526,6 +531,11 @@ class MempoolBlocks {
           }
 
           totalSize += mempoolTx.size;
+          // Count the full transaction before the graph's overflow cutoff.
+          if (getTransactionMedia(mempoolTx)?.tags.includes('spam')) {
+            spamSize += mempoolTx.size;
+            spamCount++;
+          }
           totalVsize += mempoolTx.vsize;
           totalWeight += mempoolTx.weight;
           totalFees += mempoolTx.fee;
@@ -543,6 +553,9 @@ class MempoolBlocks {
         totalFees,
         (hasBlockStack && blockIndex === lastBlockIndex && feeStatsCalculator) ? feeStatsCalculator.getRawFeeStats() : undefined,
       );
+      // Include the whole overflow stack, even transactions omitted from the graph.
+      mempoolBlocks[blockIndex].spamCount = spamCount;
+      mempoolBlocks[blockIndex].spamSize = spamSize;
     };
 
     if (saveResults) {
@@ -576,6 +589,8 @@ class MempoolBlocks {
     for (let blockIndex = 0; blockIndex < projectedBlocks.length; blockIndex++) {
       const projected = projectedBlocks[blockIndex];
       let totalSize = 0;
+      let spamSize = 0;
+      let spamCount = 0;
       let totalVsize = 0;
       let totalWeight = 0;
       let totalFees = 0;
@@ -634,6 +649,11 @@ class MempoolBlocks {
           }
 
           totalSize += mempoolTx.size;
+          // Count the full transaction before the graph's overflow cutoff.
+          if (getTransactionMedia(mempoolTx)?.tags.includes('spam')) {
+            spamSize += mempoolTx.size;
+            spamCount++;
+          }
           totalVsize += mempoolTx.vsize;
           totalWeight += mempoolTx.weight;
           totalFees += mempoolTx.fee;
@@ -652,6 +672,8 @@ class MempoolBlocks {
         totalFees,
         (hasBlockStack && blockIndex === lastBlockIndex && feeStatsCalculator) ? feeStatsCalculator.getRawFeeStats() : undefined,
       );
+      mempoolBlocks[blockIndex].spamCount = spamCount;
+      mempoolBlocks[blockIndex].spamSize = spamSize;
     }
 
     if (saveResults) {
@@ -773,28 +795,14 @@ class MempoolBlocks {
   }
 
   public compressTx(tx: TransactionClassified): TransactionCompressed {
-    if (tx.acc) {
-      return [
-        tx.txid,
-        tx.fee,
-        tx.vsize,
-        tx.value,
-        Math.round((tx.rate || (tx.fee / tx.vsize)) * 100) / 100,
-        tx.flags,
-        tx.time || 0,
-        1,
-      ];
-    } else {
-      return [
-        tx.txid,
-        tx.fee,
-        tx.vsize,
-        tx.value,
-        Math.round((tx.rate || (tx.fee / tx.vsize)) * 100) / 100,
-        tx.flags,
-        tx.time || 0,
-      ];
-    }
+    const compressed: TransactionCompressed = [
+      tx.txid, tx.fee, tx.vsize, tx.value,
+      Math.round((tx.rate || (tx.fee / tx.vsize)) * 100) / 100,
+      tx.flags, tx.time || 0,
+    ];
+    if (tx.acc || tx.media) { compressed.push(tx.acc ? 1 : 0); }
+    if (tx.media) { compressed[8] = tx.media; }
+    return compressed;
   }
 
   public compressDeltaChange(tx: TransactionClassified): MempoolDeltaChange {

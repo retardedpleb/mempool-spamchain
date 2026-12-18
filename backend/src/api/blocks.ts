@@ -1,3 +1,4 @@
+import { getTransactionMedia, getMediaSpamStats } from './transaction-media';
 import config from '../config';
 import bitcoinApi, { bitcoinCoreApi } from './bitcoin/bitcoin-api-factory';
 import logger from '../logger';
@@ -32,12 +33,12 @@ import bitcoinSecondClient from './bitcoin/bitcoin-second-client';
 import mempoolBlocks from './mempool-blocks';
 import statistics from './statistics/statistics';
 import { calcBitsDifference } from './difficulty-adjustment';
+import { crossesBlake2bFork } from './knots';
 import AccelerationRepository from '../repositories/AccelerationRepository';
 import { calculateGoodBlockCpfp } from './cpfp';
 import blockProcessor, { BlockProcessingResult, detectTemplateAlgorithm, saveCpfpDataToCpfpSummary } from './block-processor';
 import mempool from './mempool';
 import CpfpRepository from '../repositories/CpfpRepository';
-import { parseDATUMTemplateCreator, parseDMNDTemplateCreator } from '../utils/bitcoin-script';
 import database from '../database';
 import { getBlockFirstSeenFromLogs, getOldestLogTimestampFromLogs, scanLogsForBlocksFirstSeen } from '../utils/file-read';
 import FlagValueRepository, { DataPerFlag, INDEXING_PRESETS } from '../repositories/FlagValueRepository';
@@ -66,6 +67,14 @@ class Blocks {
   }
 
   public setBlocks(blocks: BlockExtended[]) {
+    if (config.MEMPOOL.BLAKE2B) {
+      for (const block of blocks) {
+        const { extras } = block;
+        if (extras) {
+          extras.pool = poolsParser.getLocalBlockPool(block.height, extras.coinbaseRaw ?? '');
+        }
+      }
+    }
     this.blocks = blocks;
   }
 
@@ -219,6 +228,7 @@ class Blocks {
       return {
         txid: tx.txid,
         vsize: tx.weight / 4,
+        size: tx.size,
         fee: tx.fee ? Math.round(tx.fee * 100000000) : 0,
         value: Math.round(tx.vout.reduce((acc, vout) => acc + (vout.value ? vout.value : 0), 0) * 100000000),
         flags: 0,
@@ -260,6 +270,12 @@ class Blocks {
 
     const blk: Partial<BlockExtended> = Object.assign({}, block);
     const extras: Partial<BlockExtension> = {};
+    if (transactions.length === block.tx_count) {
+      const stats = getMediaSpamStats(transactions.map(tx => ({ size: tx.size, media: getTransactionMedia(tx) || null })));
+      extras.spamCount = stats.spamCount;
+      extras.spamSize = stats.spamSize;
+      extras.totalTxSize = stats.totalTxSize;
+    }
 
     extras.reward = transactions[0].vout.reduce((acc, curr) => acc + curr.value, 0);
     extras.coinbaseRaw = coinbaseTx.vin[0].scriptsig;
@@ -337,34 +353,25 @@ class Blocks {
     }
 
     if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK)) {
-      let pool: PoolTag;
-      if (providedPool) {
-        pool = providedPool;
-      } else if (coinbaseTx !== undefined) {
-        pool = await this.$findBlockMiner(coinbaseTx);
+      if (config.MEMPOOL.BLAKE2B) {
+        extras.pool = poolsParser.getLocalBlockPool(block.height, extras.coinbaseRaw);
       } else {
-        if (config.DATABASE.ENABLED === true) {
+        let pool: PoolTag;
+        if (providedPool) {
+          pool = providedPool;
+        } else if (coinbaseTx !== undefined) {
+          pool = await this.$findBlockMiner(coinbaseTx);
+        } else if (config.DATABASE.ENABLED === true) {
           pool = await poolsRepository.$getUnknownPool();
         } else {
           pool = poolsParser.unknownPool;
         }
-      }
 
-      if (!pool) { // We should never have this situation in practise
-        logger.warn(`Cannot assign pool to block ${blk.height} and 'unknown' pool does not exist. ` +
-          `Check your "pools" table entries`);
-      } else {
-        extras.pool = {
-          id: pool.uniqueId,
-          name: pool.name,
-          slug: pool.slug,
-          minerNames: null,
-        };
-
-        if (extras.pool.name === 'OCEAN') {
-          extras.pool.minerNames = parseDATUMTemplateCreator(extras.coinbaseRaw);
-        } else if (extras.pool.name === 'DMND') {
-          extras.pool.minerNames = parseDMNDTemplateCreator(extras.coinbaseRaw);
+        if (!pool) { // We should never have this situation in practise
+          logger.warn(`Cannot assign pool to block ${blk.height} and 'unknown' pool does not exist. ` +
+            `Check your "pools" table entries`);
+        } else {
+          extras.pool = poolsParser.getPoolMetadata(pool, extras.coinbaseRaw);
         }
       }
 
@@ -1394,7 +1401,8 @@ class Blocks {
           this.updateTimerProgress(timer, 'got previous block hash for initial difficulty adjustment');
           const previousPeriodBlock: IEsploraApi.Block = await bitcoinApi.$getBlock(previousPeriodBlockHash);
           this.updateTimerProgress(timer, 'got previous block for initial difficulty adjustment');
-          if (['liquid', 'liquidtestnet'].includes(config.MEMPOOL.NETWORK)) {
+          if (['liquid', 'liquidtestnet'].includes(config.MEMPOOL.NETWORK)
+            || (config.MEMPOOL.BLAKE2B && crossesBlake2bFork(previousPeriodBlock.height, block.height))) {
             this.previousDifficultyRetarget = NaN;
           } else {
             this.previousDifficultyRetarget = calcBitsDifference(previousPeriodBlock.bits, block.bits);
@@ -1494,7 +1502,8 @@ class Blocks {
       if (block.height % 2016 === 0) {
         if (Common.indexingEnabled()) {
           let adjustment;
-          if (['liquid', 'liquidtestnet'].includes(config.MEMPOOL.NETWORK)) {
+          if (['liquid', 'liquidtestnet'].includes(config.MEMPOOL.NETWORK)
+            || (config.MEMPOOL.BLAKE2B && crossesBlake2bFork(block.height - 2016, block.height))) {
             adjustment = NaN;
           } else {
             adjustment = Math.round(
@@ -1513,7 +1522,8 @@ class Blocks {
           this.updateTimerProgress(timer, `saved difficulty adjustment for ${this.currentBlockHeight}`);
         }
 
-        if (['liquid', 'liquidtestnet'].includes(config.MEMPOOL.NETWORK)) {
+        if (['liquid', 'liquidtestnet'].includes(config.MEMPOOL.NETWORK)
+          || (config.MEMPOOL.BLAKE2B && crossesBlake2bFork(block.height - 2016, block.height))) {
           this.previousDifficultyRetarget = NaN;
         } else {
           this.previousDifficultyRetarget = calcBitsDifference(this.currentBits, block.bits);
@@ -1750,7 +1760,7 @@ class Blocks {
       // Check the memory cache
       const cachedSummary = this.getBlockSummaries().find((b) => b.id === hash);
       if (cachedSummary?.transactions?.length) {
-        return cachedSummary.transactions;
+        return this.$addSummaryMedia(hash, cachedSummary.transactions);
       }
     }
 
@@ -1758,7 +1768,7 @@ class Blocks {
     if (skipDBLookup === false && Common.blocksSummariesIndexingEnabled() === true) {
       const indexedSummary = await BlocksSummariesRepository.$getByBlockId(hash);
       if (indexedSummary !== undefined && indexedSummary?.transactions?.length) {
-        return indexedSummary.transactions;
+        return this.$addSummaryMedia(hash, indexedSummary.transactions, config.MEMPOOL.BLAKE2B);
       }
     }
 
@@ -1780,9 +1790,11 @@ class Blocks {
             time: tx.firstSeen,
             fee: tx.fee || 0,
             vsize: tx.vsize,
+            size: tx.size,
             value: Math.round(tx.vout.reduce((acc, vout) => acc + (vout.value ? vout.value : 0), 0)),
             rate: tx.effectiveFeePerVsize,
             flags: flags,
+            media: getTransactionMedia(tx) || null,
           };
         }),
       };
@@ -1809,6 +1821,59 @@ class Blocks {
     }
 
     return summary.transactions;
+  }
+
+  private mediaTransactions = new Map<string, Promise<{ txid: string; size: number; media: ReturnType<typeof getTransactionMedia> | null }[]>>();
+  private mediaQueue: Promise<void> = Promise.resolve();
+
+  /** Share one lightweight block fetch/scan across stats and cached summaries. */
+  private $getBlockMediaTransactions(hash: string) {
+    const cached = this.mediaTransactions.get(hash);
+    if (cached) { return cached; }
+    const pending = this.mediaQueue.then(async () => {
+      const full = config.MEMPOOL.BACKEND === 'none'
+        ? await bitcoinCoreApi.$getBlockMediaTransactions(hash)
+        : await bitcoinApi.$getTxsForBlock(hash, true);
+      const result: { txid: string; size: number; media: ReturnType<typeof getTransactionMedia> | null }[] = [];
+      for (const tx of full) {
+        result.push({ txid: tx.txid, size: tx.size, media: getTransactionMedia(tx) || null });
+        if (result.length % 32 === 0) { await new Promise<void>(resolve => setImmediate(resolve)); }
+      }
+      return result;
+    });
+    // One block at a time avoids eight header requests saturating Core at once.
+    this.mediaQueue = pending.then(() => undefined, () => undefined);
+    this.mediaTransactions.set(hash, pending);
+    if (this.mediaTransactions.size > 32) { this.mediaTransactions.delete(this.mediaTransactions.keys().next().value!); }
+    pending.catch(() => {
+      if (this.mediaTransactions.get(hash) === pending) { this.mediaTransactions.delete(hash); }
+    });
+    return pending;
+  }
+
+  public async $getBlockMediaStats(hash: string) {
+    const block = this.getBlocks().find(block => block.id === hash);
+    if (block?.extras?.spamSize != null && block.extras.totalTxSize != null) {
+      return { spamCount: block.extras.spamCount, totalTx: block.tx_count,
+        spamSize: block.extras.spamSize, totalTxSize: block.extras.totalTxSize };
+    }
+    return getMediaSpamStats(await this.$getBlockMediaTransactions(hash));
+  }
+
+  private async $addSummaryMedia(hash: string, transactions: TransactionClassified[], refresh = false): Promise<TransactionClassified[]> {
+    // Refresh old image classifications (SVG/contiguous) through the bounded
+    // media cache, without refetching every transaction's prevouts.
+    if (!refresh && transactions.every(tx => tx.media !== undefined && Number.isSafeInteger(tx.size) && tx.size! > 0
+      && !(tx.media?.protocols.includes('bpub') && tx.media.classificationVersion !== 3)
+      && !(tx.media?.image && tx.media.contiguous === undefined)
+      && !(tx.media?.mime === 'image/svg+xml' && !tx.media.preview && tx.media.tags.includes('image')))) { return transactions; }
+    const full = await this.$getBlockMediaTransactions(hash);
+    const details = new Map(full.map(tx => [tx.txid, tx]));
+    return transactions.map(tx => {
+      const original = details.get(tx.txid);
+      if (!original) { throw new Error('Missing transaction while hydrating block media sizes'); }
+      return { ...tx, size: original.size, media: original.media };
+    });
   }
 
   /** @asyncUnsafe */

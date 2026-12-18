@@ -1,3 +1,7 @@
+import { bpubMultipart } from '../transaction-media/multipart-node';
+import { applyMultipartSummary, mediaByteRange } from '../transaction-media/multipart';
+import { analyzeTransactionMedia, getTransactionMedia, MEDIA_IMAGE_CSP } from '../transaction-media';
+import { getImagePreview } from '../transaction-media/preview';
 import { Application, Request, Response } from 'express';
 import axios from 'axios';
 import * as bitcoinjs from 'bitcoinjs-lib';
@@ -45,6 +49,9 @@ class BitcoinRoutes {
       .get(config.MEMPOOL.API_URL_PREFIX + 'backend-info', this.getBackendInfo)
       .get(config.MEMPOOL.API_URL_PREFIX + 'init-data', this.getInitData)
       .get(config.MEMPOOL.API_URL_PREFIX + 'validate-address/:address', this.validateAddress)
+      .get(config.MEMPOOL.API_URL_PREFIX + 'tx/:txId/media', this.getTransactionMedia)
+      .get(config.MEMPOOL.API_URL_PREFIX + 'tx/:txId/media/image', this.getTransactionImage)
+      .get(config.MEMPOOL.API_URL_PREFIX + 'tx/:txId/media/file', this.getMultipartFile)
       .get(config.MEMPOOL.API_URL_PREFIX + 'tx/:txId/rbf', this.getRbfHistory)
       .get(config.MEMPOOL.API_URL_PREFIX + 'tx/:txId/cached', this.getCachedTx)
       .get(config.MEMPOOL.API_URL_PREFIX + 'replacements', this.getRbfReplacements)
@@ -53,6 +60,7 @@ class BitcoinRoutes {
       .get(config.MEMPOOL.API_URL_PREFIX + 'blocks', this.getBlocks.bind(this))
       .get(config.MEMPOOL.API_URL_PREFIX + 'blocks/:height', this.getBlocks.bind(this))
       .get(config.MEMPOOL.API_URL_PREFIX + 'block/:hash', this.getBlock)
+      .get(config.MEMPOOL.API_URL_PREFIX + 'block/:hash/media-stats', this.getBlockMediaStats)
       .get(config.MEMPOOL.API_URL_PREFIX + 'block/:hash/summary', this.getStrippedBlockTransactions)
       .get(config.MEMPOOL.API_URL_PREFIX + 'block/:hash/tx/:txid/summary', this.getStrippedBlockTransaction)
       .get(config.MEMPOOL.API_URL_PREFIX + 'block/:hash/audit-summary', this.getBlockAuditSummary)
@@ -331,6 +339,83 @@ class BitcoinRoutes {
     }
   }
 
+  private async getTransactionMedia(req: Request, res: Response) {
+    if (!TXID_REGEX.test(req.params.txId)) { res.sendStatus(400); return; }
+    try {
+      if (req.query.manifest !== undefined && (typeof req.query.manifest !== 'string' || !TXID_REGEX.test(req.query.manifest))) { res.sendStatus(400); return; }
+      const tx = mempool.getMempool()[req.params.txId] || await bitcoinApi.$getRawTransaction(req.params.txId, false, false);
+      let summary = getTransactionMedia(tx);
+      if (summary?.multipart) {
+        const result = await bpubMultipart.resolve(req.params.txId, tx, req.query.manifest as string | undefined);
+        if (result) { summary = applyMultipartSummary(summary, result); }
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(summary || null);
+    } catch { res.sendStatus(404); }
+  }
+
+  private async getTransactionImage(req: Request, res: Response) {
+    if (!TXID_REGEX.test(req.params.txId)) { res.sendStatus(400); return; }
+    try {
+      const tx = mempool.getMempool()[req.params.txId] || await bitcoinApi.$getRawTransaction(req.params.txId, false, false);
+      // Images of any supported format may cross decoded field boundaries.
+      // Read original bytes without retaining full hex in the mempool cache.
+      const hex = tx.hex || await bitcoinApi.$getTransactionHex(req.params.txId);
+      let { summary, content } = analyzeTransactionMedia({ ...tx, hex });
+      if (summary?.multipart) {
+        if (req.query.manifest !== undefined && (typeof req.query.manifest !== 'string' || !TXID_REGEX.test(req.query.manifest))) { res.sendStatus(400); return; }
+        const result = await bpubMultipart.resolve(req.params.txId, tx, req.query.manifest as string | undefined);
+        if (result) { summary = applyMultipartSummary(summary, result); content = result.content; }
+        if (summary.multipart?.status !== 'ready' || !summary.image) {
+          res.setHeader('Cache-Control', 'no-store'); res.setHeader('Retry-After', '15'); res.sendStatus(503); return;
+        }
+      }
+      if (!content || !summary?.mime) { res.sendStatus(404); return; }
+      let preview: { content: Buffer; mime: string };
+      try {
+        preview = await getImagePreview(content, summary.mime);
+      } catch (error) {
+        logger.warn(`Image preview failed for ${req.params.txId} (${summary.mime}, ${content.length} bytes): ${error instanceof Error ? error.message : 'unknown decoder error'}`);
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Retry-After', '10');
+        res.sendStatus(503);
+        return;
+      }
+      res.setHeader('Content-Type', preview.mime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', MEDIA_IMAGE_CSP);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(preview.content);
+    } catch { res.sendStatus(404); }
+  }
+
+  private async getMultipartFile(req: Request, res: Response) {
+    if (!TXID_REGEX.test(req.params.txId) || (req.query.manifest !== undefined &&
+        (typeof req.query.manifest !== 'string' || !TXID_REGEX.test(req.query.manifest)))) { res.sendStatus(400); return; }
+    try {
+      const tx = mempool.getMempool()[req.params.txId] || await bitcoinApi.$getRawTransaction(req.params.txId, false, false);
+      const result = await bpubMultipart.resolve(req.params.txId, tx, req.query.manifest as string | undefined);
+      if (!result) { res.sendStatus(404); return; }
+      if (result.multipart.status !== 'ready' || !result.content || !result.mime) {
+        res.setHeader('Cache-Control', 'no-store'); res.setHeader('Retry-After', '15'); res.sendStatus(503); return;
+      }
+      const { content, mime } = result;
+      let range;
+      try { range = mediaByteRange(req.headers.range, content.length); } catch {
+        res.setHeader('Content-Range', `bytes */${content.length}`); res.sendStatus(416); return;
+      }
+      res.setHeader('Content-Type', mime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', MEDIA_IMAGE_CSP);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Accept-Ranges', 'bytes');
+      if (range) {
+        res.status(206); res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${content.length}`);
+        res.send(content.subarray(range.start, range.end + 1));
+      } else { res.send(content); }
+    } catch { res.setHeader('Cache-Control', 'no-store'); res.sendStatus(503); }
+  }
+
   private async getRawTransaction(req: Request, res: Response) {
     if (!TXID_REGEX.test(req.params.txId)) {
       handleError(req, res, 400, `Invalid transaction ID`);
@@ -436,6 +521,15 @@ class BitcoinRoutes {
       }
       handleError(req, res, statusCode, 'Failed to get transaction status');
     }
+  }
+
+  private async getBlockMediaStats(req: Request, res: Response) {
+    if (!BLOCK_HASH_REGEX.test(req.params.hash)) { res.sendStatus(400); return; }
+    try {
+      const stats = await blocks.$getBlockMediaStats(req.params.hash);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.json(stats);
+    } catch { res.sendStatus(404); }
   }
 
   private async getStrippedBlockTransactions(req: Request, res: Response) {
