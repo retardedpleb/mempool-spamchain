@@ -1,0 +1,36 @@
+.spam-share {
+  display: table;
+  margin: 5px auto 1px;
+  padding: 1px 7px;
+  border: 1px solid #94a3b8;
+  border-radius: 5px;
+  background: #334155;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+
+  &[data-spam-level='low'] {
+    background: #166534;
+    border-color: #86efac;
+  }
+
+  &[data-spam-level='medium'] {
+    background: #facc15;
+    border-color: #fef08a;
+    color: #422006;
+  }
+
+  &[data-spam-level='high'] {
+    background: #b91c1c;
+    border-color: #fca5a5;
+  }
+
+  &[data-spam-level='extreme'] {
+    background: #260307;
+    border-color: #ef4444;
+    color: #fff1f2;
+  }
+}
