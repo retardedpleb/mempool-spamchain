@@ -1,3 +1,4 @@
+import { BlockMediaStats, TransactionMedia } from '@interfaces/transaction-media.interface';
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
 import { CpfpInfo, OptimizedMempoolStats, AddressInformation, LiquidPegs, ITranslators, PoolStat, BlockExtended, TransactionStripped, RewardStats, AuditScore, BlockSizesAndWeights,
@@ -76,6 +77,25 @@ export class ApiService {
     }
 
     return this.requestCache.get(cacheKey).subject.asObservable().pipe(filter(val => val !== null), take(1));
+  }
+
+  getBlockMediaStats$(hash: string): Observable<BlockMediaStats> {
+    return this.cachedRequest<BlockMediaStats, (hash: string) => Observable<BlockMediaStats>>(
+      this.fetchBlockMediaStats$, 300000, hash);
+  }
+
+  private fetchBlockMediaStats$(hash: string): Observable<BlockMediaStats> {
+    // Use a new cache key so browsers do not reuse old count-only responses.
+    return this.httpClient.get<BlockMediaStats>(
+      this.apiBaseUrl + this.apiBasePath + '/api/v1/block/' + hash + '/media-stats?metric=bytes');
+  }
+
+  getTransactionMedia$(txid: string, manifest?: string): Observable<TransactionMedia | null> {
+    return this.httpClient.get<TransactionMedia | null>(this.getTransactionMediaUrl(txid) + (manifest ? '?manifest=' + encodeURIComponent(manifest) : ''));
+  }
+
+  getTransactionMediaUrl(txid: string): string {
+    return this.apiBaseUrl + this.apiBasePath + '/api/v1/tx/' + txid + '/media';
   }
 
   list2HStatistics$(): Observable<OptimizedMempoolStats[]> {
