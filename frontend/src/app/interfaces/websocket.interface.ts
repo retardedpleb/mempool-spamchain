@@ -1,3 +1,4 @@
+import { TransactionMedia } from './transaction-media.interface';
 import { SafeResourceUrl } from '@angular/platform-browser';
 import { ILoadingIndicators } from '@app/services/state.service';
 import { Transaction } from '@interfaces/electrs.interface';
@@ -58,6 +59,9 @@ export interface ReplacementInfo {
   newVsize: number;
 }
 export interface MempoolBlock {
+  spamCount?: number;
+  /** Serialized bytes of whole transactions classified as spam. */
+  spamSize?: number;
   blink?: boolean;
   height?: number;
   blockSize: number;
@@ -115,8 +119,8 @@ export interface MempoolInfo {
   minrelaytxfee: number;           //  (numeric) Current minimum relay fee for transactions
 }
 
-// [txid, fee, vsize, value, rate, flags, acceleration?]
-export type TransactionCompressed = [string, number, number, number, number, number, number, 1?];
+// [txid, fee, vsize, value, rate, flags, time, acceleration?, media?]
+export type TransactionCompressed = [string, number, number, number, number, number, number, (1 | 0)?, TransactionMedia?];
 // [txid, rate, flags, acceleration?]
 export type MempoolDeltaChange = [string, number, number, (1|0)];
 

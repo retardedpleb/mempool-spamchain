@@ -1,3 +1,4 @@
+import { TransactionMedia } from './transaction-media.interface';
 import { AddressTxSummary, Block, ChainStats } from './electrs.interface';
 
 export interface OptimizedMempoolStats {
@@ -208,6 +209,11 @@ export interface PoolStat {
 }
 
 export interface BlockExtension {
+  /** Sum of serialized transaction sizes, excluding block header/count bytes. */
+  totalTxSize?: number;
+  spamCount?: number;
+  /** Serialized bytes of whole transactions classified as spam. */
+  spamSize?: number;
   totalFees?: number;
   medianFee?: number;
   minFee?: number;
@@ -228,6 +234,7 @@ export interface BlockExtension {
     minerName?: string;
     minerSlug?: string;
     minerNames: string[] | null;
+    isCoinbaseTag?: boolean;
   }
   orphans?: {
     height: number;
@@ -238,6 +245,8 @@ export interface BlockExtension {
 }
 
 export interface BlockExtended extends Block {
+  difficulty_blake2b?: number;
+  header_version?: number;
   extras?: BlockExtension;
 }
 
@@ -262,6 +271,7 @@ export interface BlockAudit extends BlockExtended {
 }
 
 export interface TransactionStripped {
+  media?: TransactionMedia | null;
   txid: string;
   fee: number;
   vsize: number;
