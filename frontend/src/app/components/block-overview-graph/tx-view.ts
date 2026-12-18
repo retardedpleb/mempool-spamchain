@@ -24,6 +24,7 @@ function toSpriteUpdate(params: ViewUpdateParams): SpriteUpdateParams {
 
 export default class TxView implements TransactionStripped {
   txid: string;
+  media?: TransactionStripped['media'];
   fee: number;
   vsize: number;
   value: number;
@@ -54,6 +55,7 @@ export default class TxView implements TransactionStripped {
     this.scene = scene;
     this.context = tx.context;
     this.txid = tx.txid;
+    this.media = tx.media;
     this.time = tx.time || 0;
     this.fee = tx.fee;
     this.vsize = tx.vsize;

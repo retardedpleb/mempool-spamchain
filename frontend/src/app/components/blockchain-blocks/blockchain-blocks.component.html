@@ -68,6 +68,12 @@
               <ng-template #transactionsSingular let-i i18n="shared.transaction-count.singular">{{ i }} transaction</ng-template>
               <ng-template #transactionsPlural let-i i18n="shared.transaction-count.plural">{{ i }} transactions</ng-template>
             </div>
+            <div class="spam-share" [attr.data-cy]="'bitcoin-block-' + i + '-spam'"
+              [attr.data-spam-level]="spamLevel(block.extras?.spamSize, block.extras?.totalTxSize)"
+              [title]="block.extras?.spamSize != null && block.extras?.totalTxSize != null ? block.extras.spamSize + ' B / ' + block.extras.totalTxSize + ' B' : ''">
+              <span i18n="@@block-spam">Spam</span>:
+              {{ block.extras?.spamSize != null && block.extras?.totalTxSize != null ? ((block.extras.totalTxSize ? 100 * block.extras.spamSize / block.extras.totalTxSize : 0) | number:'1.0-1') + '%' : '—' }}
+            </div>
             <div [attr.data-cy]="'bitcoin-block-' + offset + '-index-' + i + '-time'" class="time-difference">
               <app-time kind="since" [time]="block.timestamp" [fastRender]="true" [precision]="1" minUnit="minute"></app-time>
               <a *ngIf="!minimal && showIsEarlierThanParent(i)" [routerLink]="['/docs/faq' | relativeUrl ]" class="timestamp-info" fragment="why-block-timestamps-dont-always-increase">
@@ -77,7 +83,9 @@
           </ng-container>
         </div>
         <div class="animated" *ngIf="block.extras?.pool != undefined && showPools">
-          <a [attr.data-cy]="'bitcoin-block-' + offset + '-index-' + i + '-pool'" class="badge" [class.miner-name]="block.extras.pool.minerNames?.length > 1 && block.extras.pool.minerNames[1] != ''" [routerLink]="[('/mining/pool/' + block.extras.pool.slug) | relativeUrl]">
+          <a [attr.data-cy]="'bitcoin-block-' + offset + '-index-' + i + '-pool'" class="badge" [class.miner-name]="block.extras.pool.minerNames?.length > 1 && block.extras.pool.minerNames[1] != ''"
+            [routerLink]="stateService.env.MINING_DASHBOARD && !block.extras.pool.isCoinbaseTag ? [('/mining/pool/' + block.extras.pool.slug) | relativeUrl] : null"
+            i18n-ngbTooltip="block.coinbase-tag" ngbTooltip="Coinbase tag" [disableTooltip]="!block.extras.pool.isCoinbaseTag">
             <ng-container *ngIf="block.extras.pool.minerNames?.length > 1 && block.extras.pool.minerNames[1] != ''; else centralisedPool">
               <ng-container *ngIf="block.extras.pool.minerSlug && block.extras.pool.minerName; else minerName">
                 <app-mining-pool [slug]="block.extras.pool.minerSlug" [name]="block.extras.pool.minerName" [showName]="false"></app-mining-pool>

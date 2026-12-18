@@ -50,7 +50,11 @@
             </tr>
           </ng-template>
           <tr *ngIf="network !== 'liquid' && network !== 'liquidtestnet' && block?.extras?.pool">
-            <td i18n="block.miner">Miner</td>
+            @if (block.extras.pool.isCoinbaseTag) {
+              <td i18n="block.coinbase-tag">Coinbase tag</td>
+            } @else {
+              <td i18n="block.miner">Miner</td>
+            }
             <td *ngIf="stateService.env.MINING_DASHBOARD">
               <a placement="bottom" [routerLink]="['/mining/pool' | relativeUrl, block.extras.pool.slug]" class="badge" style="color: #FFF;padding:0;">
                 <ng-container *ngIf="block.extras.pool.minerSlug && block.extras.pool.minerName; else minerName">

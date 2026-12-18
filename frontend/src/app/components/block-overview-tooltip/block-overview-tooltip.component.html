@@ -92,7 +92,13 @@
           </ng-container>
         </td>
       </tr>
-      {{ activeFilters.rbf }}
+      <tr *ngIf="tx && mediaLabels.length">
+        <td colspan="2">
+          <div class="tags mt-2" aria-label="Media classification">
+            <span *ngFor="let label of mediaLabels" class="badge bg-secondary me-1">{{ label }}</span>
+          </div>
+        </td>
+      </tr>
       <tr *ngIf="(!auditEnabled && tx && (tx.status === 'accelerated' || tx.acc || acceleration)) || filters.length">
         <td colspan="2">
           <div class="tags mt-2" [class.any-mode]="filterMode === 'or'">

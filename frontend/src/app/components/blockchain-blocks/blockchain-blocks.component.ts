@@ -1,3 +1,6 @@
+import { BlockMediaStats } from '@interfaces/transaction-media.interface';
+import { spamLevel } from '@app/shared/spam-level';
+import { ApiService } from '@app/services/api.service';
 import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, Input, OnChanges, SimpleChanges } from '@angular/core';
 import { Observable, Subscription, delay, filter, tap } from 'rxjs';
 import { StateService } from '@app/services/state.service';
@@ -19,6 +22,7 @@ interface BlockchainBlock extends BlockExtended {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BlockchainBlocksComponent implements OnInit, OnChanges, OnDestroy {
+  readonly spamLevel = spamLevel;
   @Input() static: boolean = false;
   @Input() offset: number = 0;
   @Input() height: number = 0; // max height of blocks in chunk (dynamic blocks only)
@@ -34,6 +38,9 @@ export class BlockchainBlocksComponent implements OnInit, OnChanges, OnDestroy {
   specialBlocks = specialBlocks;
   network = '';
   blocks: BlockchainBlock[] = [];
+  private mediaRequests = new Subscription();
+  private requestedMedia = new Set<string>();
+  private mediaStats = new Map<string, BlockMediaStats>();
   dynamicBlocksAmount: number = 8;
   emptyBlocks: BlockExtended[] = this.mountEmptyBlocks();
   markHeight: number;
@@ -81,6 +88,7 @@ export class BlockchainBlocksComponent implements OnInit, OnChanges, OnDestroy {
     public cacheService: CacheService,
     private cd: ChangeDetectorRef,
     private location: Location,
+    private apiService: ApiService,
   ) {
   }
 
@@ -146,6 +154,7 @@ export class BlockchainBlocksComponent implements OnInit, OnChanges, OnDestroy {
           }
 
           this.blocks = blocks;
+          this.loadSpamSizes();
 
           this.blockStyles = [];
           if (animate) {
@@ -199,6 +208,34 @@ export class BlockchainBlocksComponent implements OnInit, OnChanges, OnDestroy {
     }
   }
 
+  private loadSpamSizes(): void {
+    if (this.minimal || !this.stateService.isBrowser) { return; }
+    for (const block of this.blocks) {
+      const key = `${this.network}:${block.id}`;
+      if (this.mediaStats.has(key)) {
+        block.extras ||= {};
+        Object.assign(block.extras, this.mediaStats.get(key));
+      }
+      if (!block.id || block.placeholder || (block.extras?.spamSize != null && block.extras?.totalTxSize != null) || this.requestedMedia.has(key)) { continue; }
+      this.requestedMedia.add(key);
+      if (this.requestedMedia.size > 128) { this.requestedMedia.delete(this.requestedMedia.values().next().value); }
+      const network = this.network;
+      this.mediaRequests.add(this.apiService.getBlockMediaStats$(block.id).subscribe({
+        next: stats => {
+          if (network !== this.network || stats.totalTx !== block.tx_count || stats.spamSize == null || stats.totalTxSize == null) { return; }
+          this.mediaStats.set(key, stats);
+          if (this.mediaStats.size > 128) { this.mediaStats.delete(this.mediaStats.keys().next().value); }
+          for (const current of this.blocks.filter(current => current.id === block.id)) {
+            current.extras ||= {};
+            Object.assign(current.extras, stats);
+          }
+          this.cd.markForCheck();
+        },
+        error: () => { /* Unknown remains unavailable, never an incorrect 0%. */ },
+      }));
+    }
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
     if (changes.blockWidth && this.blockWidth) {
       this.blockPadding = 0.24 * this.blockWidth;
@@ -214,6 +251,7 @@ export class BlockchainBlocksComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.mediaRequests.unsubscribe();
     if (this.blocksSubscription) {
       this.blocksSubscription.unsubscribe();
     }
@@ -303,6 +341,7 @@ export class BlockchainBlocksComponent implements OnInit, OnChanges, OnDestroy {
       });
     }
     this.blocks = this.blocks.slice(0, this.count);
+    this.loadSpamSizes();
     this.blockStyles = [];
     this.blocks.forEach((b, i) => this.blockStyles.push(this.getStyleForBlock(b, i, animateSlide ? -this.blockOffset : 0)));
     this.cd.markForCheck();
@@ -327,6 +366,7 @@ export class BlockchainBlocksComponent implements OnInit, OnChanges, OnDestroy {
         block.extras.maxFee = this.getMaxBlockFee(block);
       }
       this.blocks[blockIndex] = block;
+      this.loadSpamSizes();
       this.blockStyles[blockIndex] = this.getStyleForBlock(block, blockIndex);
     }
     this.cd.markForCheck();

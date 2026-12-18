@@ -4,6 +4,7 @@ import { Price } from '@app/services/price.service';
 import { TransactionStripped } from '@interfaces/node-api.interface.js';
 import { Filter, FilterMode, TransactionFlags, toFilters } from '@app/shared/filters.utils';
 import { Block } from '@interfaces/electrs.interface.js';
+import { mediaLabels } from '@app/shared/media-labels';
 
 @Component({
   selector: 'app-block-overview-tooltip',
@@ -32,6 +33,7 @@ export class BlockOverviewTooltipComponent implements OnChanges {
   hasEffectiveRate: boolean = false;
   timeMode: 'mempool' | 'mined' | 'missed' | 'after' = 'mempool';
   filters: Filter[] = [];
+  mediaLabels: string[] = [];
   activeFilters: { [key: string]: boolean } = {};
 
   tooltipPosition: Position = { x: 0, y: 0 };
@@ -43,6 +45,7 @@ export class BlockOverviewTooltipComponent implements OnChanges {
   ) {}
 
   ngOnChanges(changes): void {
+    if (changes.tx) { this.mediaLabels = mediaLabels(this.tx ? this.tx.media : null); }
     if (changes.cursorPosition && changes.cursorPosition.currentValue) {
       let x = changes.cursorPosition.currentValue.x + 10;
       let y = changes.cursorPosition.currentValue.y + 10;

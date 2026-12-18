@@ -20,12 +20,11 @@ export default class BlockScene {
   filterFlags: bigint | null = 0b00000100_00000000_00000000_00000000n;
   width: number;
   height: number;
-  gridWidth: number;
-  gridHeight: number;
   gridSize: number;
-  vbytesPerUnit: number;
   unitPadding: number;
-  unitWidth: number;
+  private resolution: number;
+  private blockLimit: number;
+  private tileScale = 1;
   initialised: boolean;
   layout: BlockLayout;
   animateUntil = 0;
@@ -41,9 +40,7 @@ export default class BlockScene {
   resize({ width = this.width, height = this.height, animate = true }: { width?: number, height?: number, animate: boolean }): void {
     this.width = width;
     this.height = height;
-    this.gridSize = this.width / this.gridWidth;
-    this.unitPadding =  Math.max(1, Math.floor(this.gridSize / 5));
-    this.unitWidth = this.gridSize - (this.unitPadding * 2);
+    this.updateGridSize();
     this.animationOffset = this.configAnimationOffset == null ? (this.width * 1.4) : this.configAnimationOffset;
 
     this.dirty = true;
@@ -94,14 +91,20 @@ export default class BlockScene {
       tx.destroy();
       delete this.txs[tx.txid];
     });
-    this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
-    let txViews = txs.map(tx => new TxView(tx, this));
-    if (sort) {
-      txViews = txViews.sort(feeRateDescending);
+    const txViews: TxView[] = [];
+    for (const tx of txs) {
+      if (!this.txs[tx.txid]) {
+        const view = new TxView(tx, this);
+        this.txs[tx.txid] = view;
+        txViews.push(view);
+      }
     }
+    if (sort) {
+      txViews.sort(feeRateDescending);
+    }
+    this.rebuildLayout(txViews);
     txViews.forEach(txView => {
-      this.txs[txView.txid] = txView;
-      this.place(txView);
+      txView.applyGridPosition(this.layout.txPositions[txView.txid]);
       this.saveGridToScreenPosition(txView);
       this.applyTxUpdate(txView, {
         display: {
@@ -133,13 +136,10 @@ export default class BlockScene {
 
   // Reset layout and replace with new set of transactions
   replace(txs: TransactionStripped[], direction: string = 'left', sort: boolean = true, startTime: number = performance.now()): void {
-    const nextIds = {};
+    const nextIds = new Set(txs.map(tx => tx.txid));
     const remove = [];
-    txs.forEach(tx => {
-      nextIds[tx.txid] = true;
-    });
     Object.keys(this.txs).forEach(txid => {
-      if (!nextIds[txid]) {
+      if (!nextIds.has(txid)) {
         remove.push(txid);
       }
     });
@@ -158,17 +158,7 @@ export default class BlockScene {
       });
     }, (startTime - performance.now()) + this.animationDuration + 1000);
 
-    this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
-
-    if (sort) {
-      Object.values(this.txs).sort(feeRateDescending).forEach(tx => {
-        this.place(tx);
-      });
-    } else {
-      txs.forEach(tx => {
-        this.place(this.txs[tx.txid]);
-      });
-    }
+    this.rebuildLayout(sort ? Object.values(this.txs).sort(feeRateDescending) : Array.from(nextIds, id => this.txs[id]));
 
     this.updateAll(startTime, 50, direction);
   }
@@ -184,17 +174,15 @@ export default class BlockScene {
       });
     }, (startTime - performance.now()) + this.animationDuration + 1000);
 
-    if (resetLayout) {
-      add.forEach(tx => {
-        if (!this.txs[tx.txid]) {
-          this.txs[tx.txid] = new TxView(tx, this);
-        }
-      });
-      this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
-      Object.values(this.txs).sort(feeRateDescending).forEach(tx => {
-        this.place(tx);
-      });
-    } else {
+    const added: TxView[] = [];
+    for (const tx of add) {
+      if (!this.txs[tx.txid]) {
+        const view = new TxView(tx, this);
+        this.txs[tx.txid] = view;
+        added.push(view);
+      }
+    }
+    if (!resetLayout && this.layout) {
       // update effective rates
       change.forEach(tx => {
         if (this.txs[tx.txid]) {
@@ -207,14 +195,15 @@ export default class BlockScene {
       });
 
       // try to insert new txs directly
-      const remaining = [];
-      add.map(tx => new TxView(tx, this)).sort(feeRateDescending).forEach(tx => {
-        if (!this.tryInsertByFee(tx)) {
-          remaining.push(tx);
-        }
-      });
-      this.placeBatch(remaining);
-      this.layout.applyGravity();
+      const remaining = added.sort(feeRateDescending).filter(tx => !this.layout.tryInsertByFee(tx, this.txSize(tx)));
+      if (this.placeBatch(remaining)) {
+        this.layout.applyGravity();
+      } else {
+        resetLayout = true;
+      }
+    }
+    if (resetLayout || !this.layout) {
+      this.rebuildLayout(Object.values(this.txs).sort(feeRateDescending));
     }
 
     this.updateAll(startTime, 100, direction);
@@ -260,12 +249,10 @@ export default class BlockScene {
       }
     };
 
-    // Set the scale of the visualization (with a 5% margin)
-    this.vbytesPerUnit = blockLimit / Math.pow(resolution / 1.02, 2);
-    this.gridWidth = resolution;
-    this.gridHeight = resolution;
+    this.blockLimit = blockLimit;
+    this.resolution = resolution;
+    this.layout = new BlockLayout({ width: resolution, height: resolution });
     this.resize({ width, height, animate: true });
-    this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
 
     this.txs = {};
 
@@ -292,6 +279,7 @@ export default class BlockScene {
   }
 
   private updateTx(tx: TxView, startTime: number, delay: number, direction: string = 'left', animate: boolean = true): void {
+    tx.applyGridPosition(this.layout.txPositions[tx.txid]);
     if (tx.dirty || this.dirty) {
       this.saveGridToScreenPosition(tx);
       this.setTxOnScreen(tx, startTime, delay, direction, animate);
@@ -429,14 +417,15 @@ export default class BlockScene {
 
       let x = (this.gridSize * position.x) + (slotSize / 2);
       let y = (this.gridSize * position.y) + (slotSize / 2);
+      const gridExtent = Math.min(this.width, this.height);
       let t;
       if (this.flip) {
-        x = this.width - x;
+        x = gridExtent - x;
       }
       switch (this.orientation) {
         case 'left':
           t = x;
-          x = this.width - y;
+          x = gridExtent - y;
           y = t;
           break;
         case 'right':
@@ -445,7 +434,7 @@ export default class BlockScene {
           y = t;
           break;
         case 'bottom':
-          y = this.height - y;
+          y = gridExtent - y;
           break;
       }
       return {
@@ -461,13 +450,14 @@ export default class BlockScene {
   private screenToGrid(position: Position): Position {
     let x = position.x;
     let y = this.height - position.y;
+    const gridExtent = Math.min(this.width, this.height);
     let t;
 
     switch (this.orientation) {
       case 'left':
         t = x;
         x = y;
-        y = this.width - t;
+        y = gridExtent - t;
         break;
       case 'right':
         t = x;
@@ -475,11 +465,11 @@ export default class BlockScene {
         y = t;
         break;
       case 'bottom':
-        y = this.height - y;
+        y = gridExtent - y;
         break;
     }
     if (this.flip) {
-      x = this.width - x;
+      x = gridExtent - x;
     }
     return {
       x: Math.floor(x / this.gridSize),
@@ -487,37 +477,62 @@ export default class BlockScene {
     };
   }
 
-  // calculates and returns the size of the tx in multiples of the grid size
-  private txSize(tx: TxView): number {
-    const scale = Math.max(1, Math.round(Math.sqrt(1.1 * tx.vsize / this.vbytesPerUnit)));
-    return Math.min(this.gridWidth, Math.max(1, scale)); // bound between 1 and the max displayable size (just in case!)
+  private updateGridSize(): void {
+    this.gridSize = Math.min(this.width, this.height) / (this.layout?.width ?? this.resolution);
+    this.unitPadding = Math.min(Math.max(1, Math.floor(this.gridSize / 5)), this.gridSize / 3);
   }
 
-  private place(tx: TxView): void {
-    const size = this.txSize(tx);
-    this.layout.insert(tx, size);
+  // Return the side length in grid cells for the given tile scale.
+  private txSize(tx: TxView, resolution = this.layout.width, tileScale = this.tileScale): number {
+    const side = Math.sqrt(1.1 * tx.vsize / this.blockLimit) * (resolution / 1.02);
+    return Math.min(resolution, Math.max(1, Math.round(side * tileScale)));
   }
 
-  private tryInsertByFee(tx: TxView): boolean {
-    const size = this.txSize(tx);
-    const position = this.layout.tryInsertByFee(tx, size);
-    if (position) {
-      this.txs[tx.txid] = tx;
-      return true;
-    } else {
-      return false;
+  private rebuildLayout(txs: TxView[]): void {
+    let resolution = this.resolution;
+    let tileScale = 1;
+    let layout = this.tryLayout(txs, resolution, tileScale);
+    if (!layout) {
+      // Finer cells reduce rounding loss and allow smaller changes to each tile.
+      // Reserve at least one cell per transaction for the final attempt.
+      resolution = Math.max(resolution * 3, Math.ceil(Math.sqrt(txs.length)));
+      for (const scale of [1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.6, 0.5, 0.35, 0.2, 0]) {
+        tileScale = scale;
+        layout = this.tryLayout(txs, resolution, tileScale);
+        if (layout) {
+          break;
+        }
+      }
     }
+    this.dirty ||= this.layout?.width !== resolution;
+    this.layout = layout;
+    this.tileScale = tileScale;
+    this.updateGridSize();
+  }
+
+  private tryLayout(txs: TxView[], resolution: number, tileScale: number): BlockLayout | undefined {
+    const sizes = txs.map(tx => this.txSize(tx, resolution, tileScale));
+    if (sizes.reduce((area, size) => area + size * size, 0) > resolution * resolution) {
+      return;
+    }
+    const layout = new BlockLayout({ width: resolution, height: resolution });
+    for (let i = 0; i < txs.length; i++) {
+      if (!layout.insert(txs[i], sizes[i])) {
+        return;
+      }
+    }
+    return layout;
   }
 
   // Add a list of transactions to the layout,
   // keeping everything approximately sorted by feerate.
-  private placeBatch(txs: TxView[]): void {
+  private placeBatch(txs: TxView[]): boolean {
     if (txs.length) {
       // grab the new tx with the highest fee rate
       txs = txs.sort(feeRateDescending);
-      const maxSize = 2 * txs.reduce((max, tx) => {
+      const maxSize = Math.min(this.layout.width, 2 * txs.reduce((max, tx) => {
         return Math.max(this.txSize(tx), max);
-      }, 1);
+      }, 1));
 
       // find a reasonable place for it in the layout
       const root = this.layout.getReplacementRoot(txs[0].feerate, maxSize);
@@ -529,11 +544,9 @@ export default class BlockScene {
       txs = txs.sort(feeRateDescending);
 
       // insert everything back into the layout
-      txs.forEach(tx => {
-        this.txs[tx.txid] = tx;
-        this.place(tx);
-      });
+      return txs.every(tx => this.layout.insert(tx, this.txSize(tx)));
     }
+    return true;
   }
 
   private removeBatch(ids: string[], startTime: number, direction: string = 'left'): TxView[] {
@@ -743,34 +756,34 @@ class BlockLayout {
     delete this.txs[tx.txid];
   }
 
-  insert(tx: TxView, width: number): Square {
-    const fit = this.fit(tx, width);
+  insert(tx: TxView, size: number): Square | undefined {
+    const fit = this.fit(size);
+    if (fit) {
+      return this.place(tx, { ...fit, s: size });
+    }
+  }
 
-    // insert the tx into rows at that position
-    for (let y = fit.y; y < fit.y + width; y++) {
+  private place(tx: TxView, position: Square): Square {
+    for (let y = position.y; y < position.y + position.s; y++) {
       if (y >= this.rows.length) {
         this.addRow();
       }
-      this.rows[y].insert(fit.x, width, tx);
+      this.rows[y].insert(position.x, position.s, tx);
     }
-    const position = { x: fit.x, y: fit.y, s: width };
     this.txPositions[tx.txid] = position;
     this.txs[tx.txid] = tx;
-    tx.applyGridPosition(position);
     return position;
   }
 
-  // Find the first slot large enough to hold a transaction of this size
-  fit(tx: TxView, width: number): Square {
-    let fit;
-    for (let y = 0; y < this.rows.length && !fit; y++) {
-      fit = this.findFit(0, this.width, y, y, width);
+  // Find the first slot that can hold the transaction within the grid.
+  private fit(size: number): Position | undefined {
+    const lastStart = Math.min(this.rows.length, this.height - size);
+    for (let y = 0; y <= lastStart; y++) {
+      const fit = this.findFit(0, this.width, y, y, size);
+      if (fit) {
+        return fit;
+      }
     }
-    // fall back to placing tx in a new row at the top of the layout
-    if (!fit) {
-      fit = { x: 0, y: this.rows.length };
-    }
-    return fit;
   }
 
   // recursively check rows to see if there's space for a tx (depth-first)
@@ -778,7 +791,7 @@ class BlockLayout {
   // row: current row to check
   // start: starting row
   // size: size of space needed
-  findFit(left: number, right: number, row: number, start: number, size: number): Square {
+  private findFit(left: number, right: number, row: number, start: number, size: number): Position | undefined {
     if ((row - start) >= size || row >= this.rows.length) {
       return { x: left, y: start };
     }
@@ -795,29 +808,17 @@ class BlockLayout {
   }
 
   // insert only if the tx fits into a fee-appropriate position
-  tryInsertByFee(tx: TxView, size: number): Square | void {
-    const fit = this.fit(tx, size);
-
-    if (this.checkRowFees(fit.y, tx.feerate)) {
-      // insert the tx into rows at that position
-      for (let y = fit.y; y < fit.y + size; y++) {
-        if (y >= this.rows.length) {
-          this.addRow();
-        }
-        this.rows[y].insert(fit.x, size, tx);
-      }
-      const position = { x: fit.x, y: fit.y, s: size };
-      this.txPositions[tx.txid] = position;
-      this.txs[tx.txid] = tx;
-      tx.applyGridPosition(position);
-      return position;
+  tryInsertByFee(tx: TxView, size: number): Square | undefined {
+    const fit = this.fit(size);
+    if (fit && this.checkRowFees(fit.y, tx.feerate)) {
+      return this.place(tx, { ...fit, s: size });
     }
   }
 
   // Return the first slot with a lower feerate
   getReplacementRoot(feerate: number, width: number): Square {
     let slot;
-    for (let row = 0; row <= this.rows.length; row++) {
+    for (let row = 0; row < this.rows.length; row++) {
       if (this.rows[row].slots.length > 0) {
         return { x: this.rows[row].slots[0].l, y: row };
       } else {

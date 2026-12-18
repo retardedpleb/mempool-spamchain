@@ -46,6 +46,62 @@
     </div>
   }
 
+  @if (tx && mediaLabels.length) {
+    <div class="mb-3" aria-label="Media classification">
+      <span *ngFor="let label of mediaLabels" class="badge bg-secondary me-1">{{ label }}</span>
+    </div>
+  }
+  @if (mediaLoading) {
+    <div class="mb-3 text-secondary" role="status" i18n="@@transaction.media.assembling">Checking media and assembling file parts…</div>
+  }
+  @if (mediaLoadError) {
+    <div class="mb-3" role="status">
+      <span i18n="@@transaction.media.load-failed">Could not load media. Check the manifest transaction ID and try again.</span>
+      <button class="btn btn-sm btn-outline-secondary ms-2" (click)="loadMedia()" i18n="@@transaction.media.retry">Retry</button>
+    </div>
+  }
+  @if (media?.multipart; as multipart) {
+    <div class="mb-3">
+      @if (multipart.filename) { <div class="text-break">{{ multipart.filename }}</div> }
+      @if (multipart.partCount) { <div><span i18n="@@transaction.media.parts">File parts:</span> {{ multipart.partCount }}</div> }
+      @if (multipart.manifestTxid && multipart.manifestTxid !== tx.txid) {
+        <div><span i18n="@@transaction.media.manifest">Manifest:</span> <a class="text-break" [routerLink]="['/tx/' | relativeUrl, multipart.manifestTxid]">{{ multipart.manifestTxid }}</a></div>
+      }
+      @if (multipart.status === 'manifest-required') {
+        <p class="mt-2 mb-1" i18n="@@transaction.media.manifest-required">This transaction holds a file fragment. Its manifest has not been found yet. Retry later or enter the manifest transaction ID.</p>
+      }
+      @if (multipart.status === 'unavailable') {
+        <p class="mt-2 mb-1" i18n="@@transaction.media.parts-unavailable">The file cannot be assembled yet. Some parts may be unavailable, or the service is busy. Retry shortly.</p>
+      }
+      @if (multipart.status === 'invalid') {
+        <p class="mt-2 mb-1" i18n="@@transaction.media.invalid">The manifest or file failed validation.</p>
+      }
+      @if (multipart.status === 'too-large') {
+        <p class="mt-2 mb-1" i18n="@@transaction.media.too-large">This file exceeds the preview limits (32 MiB, 128 parts).</p>
+      }
+      @if (multipart.status === 'unsupported') {
+        <p class="mt-2 mb-1" i18n="@@transaction.media.unsupported">The complete file passed checksum verification, but its format has no supported preview.</p>
+      }
+      @if (multipart.role === 'part') {
+        <div class="d-flex gap-2 mt-2">
+          <input #manifestInput class="form-control" type="text" maxlength="64" placeholder="Manifest transaction ID" aria-label="Manifest transaction ID" i18n-placeholder="@@transaction.media.manifest-placeholder" i18n-aria-label="@@transaction.media.manifest-label">
+          <button class="btn btn-outline-secondary" [disabled]="mediaLoading" (click)="loadMedia(manifestInput.value)" i18n="@@transaction.media.load">Load</button>
+        </div>
+      }
+      @if (multipart.status !== 'ready' && multipart.status !== 'too-large') {
+        <button class="btn btn-sm btn-outline-secondary mt-2" [disabled]="mediaLoading" (click)="loadMedia(multipart.manifestTxid)" i18n="@@transaction.media.retry">Retry</button>
+      }
+      @if (mediaPreviewUrl && media.image) {
+        <img [src]="mediaPreviewUrl" alt="Reassembled transaction image" i18n-alt="@@transaction.media.image" class="d-block mt-3" style="max-width: 100%; max-height: 512px" (error)="mediaPreviewFailed = true">
+      }
+      @if (mediaPreviewUrl && media.mime?.startsWith('video/')) {
+        <video [src]="mediaPreviewUrl" controls preload="metadata" class="d-block mt-3" style="max-width: 100%; max-height: 512px" (error)="mediaPreviewFailed = true"></video>
+      }
+      @if (mediaPreviewFailed) {
+        <p role="status" class="mt-2" i18n="@@transaction.media.playback-failed">The preview could not be displayed. The browser may not support this format or codec.</p>
+      }
+    </div>
+  }
   @if (!error) {
     <app-transaction-details
       [network]="network"

@@ -1,3 +1,5 @@
+@use '../../shared/spam-badge';
+
 .bitcoin-block {
   width: var(--block-size);
   height: var(--block-size);
@@ -99,20 +101,22 @@
 
 .fees {
   font-size: 12px;
-  margin-top: 10px;
+  line-height: 16px;
+  margin-top: 4px;
   margin-bottom: 2px;
 }
 
 .fee-span {
   font-size: 11px;
-  margin-bottom: 5px;
+  margin-bottom: 2px;
   color: var(--yellow);
 }
 
 .transaction-count {
   font-size: 10px;
+  line-height: 12px;
   margin-top: 3px;
-  margin-bottom: 4px;
+  margin-bottom: 1px;
 }
 
 .block-height {

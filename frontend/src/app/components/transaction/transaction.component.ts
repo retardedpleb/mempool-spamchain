@@ -1,3 +1,5 @@
+import { TransactionMedia } from '@interfaces/transaction-media.interface';
+import { mediaLabels } from '@app/shared/media-labels';
 import { Component, OnInit, AfterViewInit, OnDestroy, HostListener, ViewChild, ElementRef, Inject, ChangeDetectorRef } from '@angular/core';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
@@ -121,6 +123,14 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
   isAcceleration: boolean = false;
   accelerationCanceled: boolean = false;
   filters: Filter[] = [];
+  media: TransactionMedia | null = null;
+  mediaLabels: string[] = [];
+  mediaLoading = false;
+  mediaLoadError = false;
+  mediaPreviewFailed = false;
+  mediaPreviewUrl = '';
+  private mediaKey = '';
+  private mediaSubscription: Subscription;
   cpfpMode: boolean = false;
   miningStats: MiningStats;
   fetchCpfp$ = new Subject<string>();
@@ -994,8 +1004,39 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
     this.isAccelerated$.next(this.isAcceleration);
   }
 
+  loadMedia(manifest?: string): void {
+    if (!this.tx) { return; }
+    const id = manifest?.trim();
+    if (id && !/^[a-f0-9]{64}$/i.test(id)) { this.mediaLoadError = true; return; }
+    this.mediaSubscription?.unsubscribe();
+    this.mediaLoading = true;
+    this.mediaLoadError = false;
+    this.mediaPreviewFailed = false;
+    this.mediaPreviewUrl = '';
+    this.mediaSubscription = this.apiService.getTransactionMedia$(this.tx.txid, id).pipe(
+      catchError(() => { this.mediaLoadError = true; return of(null); })
+    ).subscribe(media => {
+      this.mediaLoading = false;
+      this.media = media;
+      this.mediaLabels = mediaLabels(media);
+      if (media?.multipart?.status === 'ready') {
+        const target = media.mime?.startsWith('video/') ? '/file' : '/image';
+        const query = media.multipart.manifestTxid ? '?manifest=' + media.multipart.manifestTxid : '';
+        this.mediaPreviewUrl = this.apiService.getTransactionMediaUrl(this.tx.txid) + target + query;
+      }
+      this.cd.markForCheck();
+    });
+  }
+
   setFeatures(): void {
     if (this.tx) {
+      const mediaKey = `${this.network}:${this.tx.txid}`;
+      if (this.mediaKey !== mediaKey) {
+        this.mediaKey = mediaKey;
+        this.media = null;
+        this.mediaLabels = [];
+        this.loadMedia();
+      }
       this.segwitEnabled = !this.tx.status.confirmed || isFeatureActive(this.stateService.network, this.tx.status.block_height, 'segwit');
       this.taprootEnabled = !this.tx.status.confirmed || isFeatureActive(this.stateService.network, this.tx.status.block_height, 'taproot');
       this.rbfEnabled = !this.tx.status.confirmed || isFeatureActive(this.stateService.network, this.tx.status.block_height, 'rbf');
@@ -1297,6 +1338,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.mediaSubscription?.unsubscribe();
     this.subscription.unsubscribe();
     this.fetchCpfpSubscription.unsubscribe();
     this.transactionTimesSubscription.unsubscribe();

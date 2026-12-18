@@ -1,3 +1,5 @@
+import { TransactionImages } from './transaction-images';
+import { ApiService } from '@app/services/api.service';
 import { Component, ElementRef, ViewChild, HostListener, Input, Output, EventEmitter, NgZone, AfterViewInit, OnDestroy, OnChanges } from '@angular/core';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { FastVertexArray } from '@components/block-overview-graph/fast-vertex-array';
@@ -64,6 +66,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
 
   @ViewChild('blockCanvas')
   canvas: ElementRef<HTMLCanvasElement>;
+  @ViewChild('imageCanvas') imageCanvas: ElementRef<HTMLCanvasElement>;
+  private transactionImages: TransactionImages;
   themeStateSubscription: Subscription;
   loadedTheme = 'default';
 
@@ -112,7 +116,10 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     readonly elRef: ElementRef,
     public stateService: StateService,
     private themeService: ThemeService,
+    private apiService: ApiService,
   ) {
+    this.transactionImages = new TransactionImages(
+      txid => this.apiService.getTransactionMediaUrl(txid) + '/image?preview=3', () => this.start());
     this.webGlEnabled = this.stateService.isBrowser && detectWebGL();
     this.vertexArray = new FastVertexArray(512, TxSprite.dataSize);
     this.searchSubscription = this.stateService.searchText$.subscribe((text) => {
@@ -176,6 +183,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   }
 
   ngOnDestroy(): void {
+    this.transactionImages.destroy();
     if (this.animationFrameRequest) {
       cancelAnimationFrame(this.animationFrameRequest);
     }
@@ -386,6 +394,10 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
       this.displayHeight = window.devicePixelRatio * this.cssHeight;
       this.canvas.nativeElement.width = this.displayWidth;
       this.canvas.nativeElement.height = this.displayHeight;
+      if (this.imageCanvas) {
+        this.imageCanvas.nativeElement.width = this.displayWidth;
+        this.imageCanvas.nativeElement.height = this.displayHeight;
+      }
       if (this.gl) {
         this.gl.viewport(0, 0, this.displayWidth, this.displayHeight);
       }
@@ -491,6 +503,9 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
         }
       }
 
+      if (this.imageCanvas) {
+        this.transactionImages.draw(this.imageCanvas.nativeElement, Object.values(this.scene.txs), now);
+      }
       if (this.readyNextFrame) {
         this.readyNextFrame = false;
         this.readyEvent.emit();

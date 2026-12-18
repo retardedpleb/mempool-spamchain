@@ -12,6 +12,7 @@ import { Location } from '@angular/common';
 import { DifficultyAdjustment, MempoolPosition } from '@interfaces/node-api.interface';
 import { animate, style, transition, trigger } from '@angular/animations';
 import { ThemeService } from '@app/services/theme.service';
+import { spamLevel } from '@app/shared/spam-level';
 
 @Component({
   selector: 'app-mempool-blocks',
@@ -27,6 +28,7 @@ import { ThemeService } from '@app/services/theme.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MempoolBlocksComponent implements OnInit, OnChanges, OnDestroy {
+  readonly spamLevel = spamLevel;
   @Input() minimal: boolean = false;
   @Input() blockWidth: number = 125;
   @Input() containerWidth: number = null;
@@ -363,6 +365,10 @@ export class MempoolBlocksComponent implements OnInit, OnChanges, OnDestroy {
         lastBlock.blockSize += block.blockSize;
         lastBlock.blockVSize += block.blockVSize;
         lastBlock.nTx += block.nTx;
+        lastBlock.spamSize = lastBlock.spamSize != null && block.spamSize != null
+          ? lastBlock.spamSize + block.spamSize : undefined;
+        lastBlock.spamCount = lastBlock.spamCount != null && block.spamCount != null
+          ? lastBlock.spamCount + block.spamCount : undefined;
         lastBlock.feeRange = lastBlock.feeRange.concat(block.feeRange);
         lastBlock.feeRange.sort((a, b) => a - b);
         lastBlock.medianFee = this.median(lastBlock.feeRange);

@@ -31,6 +31,12 @@
                 <ng-template #transactionsSingular let-i i18n="shared.transaction-count.singular">{{ i }} transaction</ng-template>
                 <ng-template #transactionsPlural let-i i18n="shared.transaction-count.plural">{{ i }} transactions</ng-template>
               </div>
+              <div class="spam-share" [attr.data-cy]="'mempool-block-' + i + '-spam'"
+                [attr.data-spam-level]="spamLevel(projectedBlock.spamSize, projectedBlock.blockSize)"
+                [title]="projectedBlock.spamSize != null ? projectedBlock.spamSize + ' B / ' + projectedBlock.blockSize + ' B' : ''">
+                <span i18n="@@block-spam">Spam</span>:
+                {{ projectedBlock.spamSize != null ? ((projectedBlock.blockSize ? 100 * projectedBlock.spamSize / projectedBlock.blockSize : 0) | number:'1.0-1') + '%' : '—' }}
+              </div>
               <div [attr.data-cy]="'mempool-block-' + i + '-time'" class="time-difference" *ngIf="projectedBlock.blockVSize <= stateService.blockVSize; else mergedBlock">
                 <ng-template [ngIf]="network === 'liquid' || network === 'liquidtestnet'" [ngIfElse]="timeDiffMainnet">
                   <app-time kind="until" [time]="(1 * i) + now + 61000" [fastRender]="false" [fixedRender]="true" [precision]="1" minUnit="minute"></app-time>
