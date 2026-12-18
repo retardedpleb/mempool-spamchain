@@ -1,11 +1,26 @@
-version: "3.7"
+# Both services use the same image, built from this working tree (including
+# uncommitted changes). Run ./start-local.sh after editing the source.
+x-spamchain: &spamchain
+  image: spamchain/local:latest
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile.local
 
 services:
   web:
+    <<: *spamchain
     environment:
       FRONTEND_HTTP_PORT: "8080"
       BACKEND_MAINNET_HTTP_HOST: "api"
-    image: mempool/frontend:latest
+      BLOCK_WEIGHT_UNITS: "800000"
+      MINING_DASHBOARD: "false"
+      HISTORICAL_PRICE: "false"
+      ACCELERATOR: "false"
+      ACCELERATOR_BUTTON: "false"
+    working_dir: /patch
+    entrypoint: ["/patch/entrypoint.sh"]
+    depends_on:
+      - api
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 1m
@@ -19,8 +34,17 @@ services:
       retries: 3
       start_period: 20s
   api:
+    <<: *spamchain
     environment:
       MEMPOOL_BACKEND: "none"
+      MEMPOOL_BLAKE2B: "true"
+      MEMPOOL_BLOCK_WEIGHT_UNITS: "800000"
+      # Historical mining charts assume SHA256d units. Blocks remain available
+      # on demand from Knots; live mempool statistics are still collected.
+      MEMPOOL_INDEXING_BLOCKS_AMOUNT: "0"
+      MEMPOOL_AUTOMATIC_POOLS_UPDATE: "false"
+      FIAT_PRICE_ENABLED: "false"
+      REPLICATION_ENABLED: "false"
       CORE_RPC_HOST: "172.27.0.1"
       CORE_RPC_PORT: "8332"
       CORE_RPC_USERNAME: "mempool"
@@ -31,13 +55,15 @@ services:
       DATABASE_USERNAME: "mempool"
       DATABASE_PASSWORD: "mempool"
       STATISTICS_ENABLED: "true"
-    image: mempool/backend:latest
+    working_dir: /backend
+    depends_on:
+      - db
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 1m
     command: "./wait-for-it.sh db:3306 --timeout=720 --strict -- ./start.sh"
     volumes:
-      - ./data:/backend/cache
+      - ./data-knots:/backend/cache
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8999/api/v1/backend-info | grep -q . || exit 1"]
       interval: 30s
@@ -56,7 +82,7 @@ services:
     restart: on-failure
     stop_grace_period: 1m
     volumes:
-      - ./mysql/data:/var/lib/mysql
+      - ./mysql/knots:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "mempool", "-pmempool"]
       interval: 5s

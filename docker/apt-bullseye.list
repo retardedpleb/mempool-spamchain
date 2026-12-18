@@ -1,0 +1,6 @@
+# Bullseye is retained for this host's Docker/seccomp compatibility.
+# Its packages, including the final security updates, are now archived.
+# Archive metadata does not refresh; package signatures remain mandatory.
+deb [check-valid-until=no] https://archive.debian.org/debian bullseye main
+deb [check-valid-until=no] https://archive.debian.org/debian bullseye-updates main
+deb [check-valid-until=no] https://archive.debian.org/debian-security bullseye-security main
